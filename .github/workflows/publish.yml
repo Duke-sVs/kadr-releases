@@ -1,0 +1,42 @@
+name: Publish signed Kadr build
+on:
+  push:
+    branches: ['upload/v*']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: Duke-sVs/kadr-releases
+      GH_TOKEN: ${{ github.token }}
+      REF_NAME: ${{ github.ref_name }}
+    steps:
+      - name: Verify and publish release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "$GH_REPO"
+          tag="${REF_NAME#upload/}"
+          [[ "$tag" =~ ^v[0-9][A-Za-z0-9._-]*$ ]]
+          git init -q .
+          git fetch -q --depth=1 "https://github.com/$GH_REPO.git" "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          mkdir upload
+          for item in payload/*; do
+            name="${item##*/}"
+            case "$name" in
+              update.json|Kadr4k-*-release.apk|TorrServer-*-source.zip|third-party-notices.zip) ;;
+              *) exit 1 ;;
+            esac
+            cat "$item"/part-* > "upload/$name"
+          done
+          cd upload
+          test "$(ls -1 | wc -l)" -eq 4
+          sha256sum --strict -c ../SHA256SUMS
+          apk=(Kadr4k-*-release.apk)
+          test "$(jq -r .sha256 update.json)" = "$(sha256sum "${apk[0]}" | cut -d' ' -f1)"
+          test "$(jq -r .size update.json)" = "$(stat -c %s "${apk[0]}")"
+          test "$(jq -r .apkUrl update.json)" = "https://github.com/$GH_REPO/releases/download/$tag/${apk[0]}"
+          gh release create "$tag" --target main --draft --title "Kadr ${tag#v}" --notes-file ../release-notes.md ./*
+          gh release edit "$tag" --draft=false --latest
